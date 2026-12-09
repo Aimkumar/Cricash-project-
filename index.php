@@ -52,7 +52,7 @@ if (!is_array($jsonInput)) {
 }
 
 $inputData = array_merge($_GET, $_POST, $jsonInput);
-$action    = $inputData['action'] ?? '';
+$action    = (string)($inputData['action'] ?? '');
 $wantsJson = (stripos($_SERVER['CONTENT_TYPE'] ?? '', 'application/json') !== false)
           || (stripos($_SERVER['HTTP_ACCEPT'] ?? '', 'application/json') !== false)
           || (($inputData['format'] ?? '') === 'json');
@@ -144,15 +144,14 @@ if (isset($_GET['logout']) || $action === 'logout') {
     exit;
 }
 
-// 5. LOGIN LOGIC
+// 5. LOGIN LOGIC (Username + Password verify -> DB user + balance + token)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'login') {
     $username = trim((string)($inputData['username'] ?? ''));
     $password = (string)($inputData['password'] ?? '');
 
     if ($username !== '' && $password !== '') {
         $hasTokenCol = hasApiTokenColumn($pdo);
-        $sql = "SELECT id, username, password, balance FROM users WHERE username = ? LIMIT 1";
-        $stmt = $pdo->prepare($sql);
+        $stmt = $pdo->prepare("SELECT id, username, password, balance FROM users WHERE username = ? LIMIT 1");
         $stmt->execute([$username]);
         $userData = $stmt->fetch();
 
@@ -198,11 +197,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'login') {
     }
 }
 
-// 6. BALANCE / STATUS ENDPOINT (JSON)
+// 6. BALANCE / AUTHORISED USER INFO ENDPOINT
 if ($action === 'balance' || $action === 'me') {
     $userId = resolveAuthenticatedUserId($pdo, $inputData);
     if ($userId <= 0) {
-        respondApi(false, "पहले लॉगिन करें!", [], 401);
+        respondApi(false, "पहले लॉगिन करें या वैध टोकन भेजें!", [], 401);
     }
     $stmt = $pdo->prepare("SELECT id, username, balance FROM users WHERE id = ?");
     $stmt->execute([$userId]);
@@ -210,7 +209,7 @@ if ($action === 'balance' || $action === 'me') {
     if (!$u) {
         respondApi(false, "यूज़र नहीं मिला!", [], 404);
     }
-    respondApi(true, "बैलेंस प्राप्त हुआ।", [
+    respondApi(true, "यूज़र डेटा और बैलेंस प्राप्त हुआ।", [
         'user' => [
             'id'       => (int)$u['id'],
             'username' => $u['username'],
@@ -220,25 +219,34 @@ if ($action === 'balance' || $action === 'me') {
     ]);
 }
 
-// 7. GAME PLAY / BETTING LOGIC (PDO Transaction + FOR UPDATE)
+// 7. GAME PLAY / BETTING LOGIC (Any frontend game + PDO Transaction + FOR UPDATE)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'play_game') {
     $userId = resolveAuthenticatedUserId($pdo, $inputData);
     if ($userId <= 0) {
         if ($wantsJson) {
-            respondApi(false, "पहले लॉगिन करें!", [], 401);
+            respondApi(false, "पहले लॉगिन करें या वैध टोकन भेजें!", [], 401);
         }
         die("पहले लॉगिन करें!");
     }
 
     $betAmount  = round(floatval($inputData['bet_amount'] ?? 0), 2);
-    $gameKey    = (string)($inputData['game_type'] ?? 'cricket_bet');
-    $gameResult = (string)($inputData['game_result'] ?? '');
-
-    if (!isset($availableGames[$gameKey])) {
-        $gameKey = 'cricket_bet';
+    $rawGameKey = strtolower(trim((string)($inputData['game_type'] ?? ($inputData['game'] ?? 'cricket_bet'))));
+    $safeGameKey = preg_replace('/[^a-z0-9_-]/', '', $rawGameKey);
+    if ($safeGameKey === '') {
+        $safeGameKey = 'cricket_bet';
     }
-    $gameName   = $availableGames[$gameKey]['label'];
-    $multiplier = (float)$availableGames[$gameKey]['multiplier'];
+
+    $gameResult = strtolower(trim((string)($inputData['game_result'] ?? ($inputData['result'] ?? ''))));
+
+    if (isset($availableGames[$safeGameKey])) {
+        $gameName   = $availableGames[$safeGameKey]['label'];
+        $multiplier = (float)$availableGames[$safeGameKey]['multiplier'];
+    } else {
+        $gameName   = "🎮 " . ucwords(str_replace(['_', '-'], ' ', $safeGameKey));
+        $multiplier = isset($inputData['multiplier']) && is_numeric($inputData['multiplier']) && (float)$inputData['multiplier'] > 0
+            ? min(10.0, round((float)$inputData['multiplier'], 2))
+            : 2.0;
+    }
 
     if ($betAmount <= 0) {
         $message = "कृपया सही राशि दर्ज करें!";
@@ -246,7 +254,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'play_game') {
             respondApi(false, $message, [], 400);
         }
     } elseif ($gameResult !== 'win' && $gameResult !== 'loss') {
-        $message = "अमान्य गेम परिणाम!";
+        $message = "अमान्य गेम परिणाम! ('win' या 'loss' भेजें)";
         if ($wantsJson) {
             respondApi(false, $message, [], 400);
         }
@@ -285,7 +293,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'play_game') {
             $pdo->commit();
             $apiOk = true;
             $apiPayload = [
-                'game'          => $gameKey,
+                'game'          => $safeGameKey,
                 'result'        => $gameResult,
                 'bet_amount'    => $betAmount,
                 'payout_amount' => $payoutAmount,
@@ -306,17 +314,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'play_game') {
     }
 }
 
-// 8. WITHDRAWAL LOGIC (PDO Transaction + FOR UPDATE)
+// 8. WITHDRAWAL LOGIC (PDO Transaction + FOR UPDATE, Min ₹100)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'withdraw') {
     $userId = resolveAuthenticatedUserId($pdo, $inputData);
     if ($userId <= 0) {
         if ($wantsJson) {
-            respondApi(false, "पहले लॉगिन करें!", [], 401);
+            respondApi(false, "पहले लॉगिन करें या वैध टोकन भेजें!", [], 401);
         }
         die("पहले लॉगिन करें!");
     }
 
-    $withdrawAmount = round(floatval($inputData['withdraw_amount'] ?? 0), 2);
+    $withdrawAmount = round(floatval($inputData['withdraw_amount'] ?? ($inputData['amount'] ?? 0)), 2);
 
     if ($withdrawAmount < 100) {
         $message = "न्यूनतम विथड्रॉल राशि ₹100 होनी चाहिए!";
