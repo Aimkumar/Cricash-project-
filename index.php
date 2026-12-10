@@ -13,12 +13,12 @@ $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
 if ($origin !== '') {
     if (empty($allowedOrigins) || in_array($origin, $allowedOrigins, true)) {
         header("Access-Control-Allow-Origin: " . $origin);
+        header("Access-Control-Allow-Credentials: true");
     }
 } else {
     header("Access-Control-Allow-Origin: *");
 }
 
-header("Access-Control-Allow-Credentials: true");
 header("Access-Control-Allow-Methods: GET, POST, OPTIONS");
 header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With");
 header("Vary: Origin");
@@ -350,7 +350,7 @@ if ($action === 'register') {
     ], 201);
 }
 
-// Login
+// Login (with lazy hash migration into password_hash column)
 if ($action === 'login') {
     requirePostMethod('login');
 
@@ -361,16 +361,41 @@ if ($action === 'login') {
         respondJson(false, "Username and password are required.", [], 400);
     }
 
-    $stmt = $pdo->prepare("SELECT id, username, password, balance FROM users WHERE username = ? LIMIT 1");
+    $hasHashCol = hasColumn($pdo, 'users', 'password_hash');
+
+    if ($hasHashCol) {
+        $stmt = $pdo->prepare("SELECT id, username, password, password_hash, balance FROM users WHERE username = ? LIMIT 1");
+    } else {
+        $stmt = $pdo->prepare("SELECT id, username, password, balance FROM users WHERE username = ? LIMIT 1");
+    }
     $stmt->execute([$username]);
     $userData = $stmt->fetch();
 
-    if (!$userData || !password_verify($password, (string)$userData['password'])) {
+    if (!$userData) {
+        respondJson(false, "Invalid username or password.", [], 401);
+    }
+
+    $storedHash = $hasHashCol ? trim((string)($userData['password_hash'] ?? '')) : '';
+    $plainPass  = (string)($userData['password'] ?? '');
+    $userId     = (int)$userData['id'];
+    $isValid    = false;
+
+    if ($storedHash !== '') {
+        $isValid = password_verify($password, $storedHash);
+    } elseif ($plainPass !== '' && hash_equals($plainPass, $password)) {
+        $isValid = true;
+        if ($hasHashCol) {
+            $newHash  = password_hash($password, PASSWORD_DEFAULT);
+            $saveHash = $pdo->prepare("UPDATE users SET password_hash = ? WHERE id = ?");
+            $saveHash->execute([$newHash, $userId]);
+        }
+    }
+
+    if (!$isValid) {
         respondJson(false, "Invalid username or password.", [], 401);
     }
 
     session_regenerate_id(true);
-    $userId = (int)$userData['id'];
     $_SESSION['user_id'] = $userId;
 
     $token = null;
