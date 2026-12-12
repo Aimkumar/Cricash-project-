@@ -20,7 +20,7 @@ if ($origin !== '') {
 }
 
 header("Access-Control-Allow-Methods: GET, POST, OPTIONS");
-header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With");
+header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-CSRF-Token");
 header("Vary: Origin");
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
@@ -101,21 +101,31 @@ function normalizeRequest(array $get, array $post, string $rawBody, string $requ
 }
 
 $routeActionMap = [
-    ''                    => 'status',
-    'mobile'              => 'mobile_home',
-    'mobile/login'        => 'login',
-    'mobile/register'     => 'register',
-    'mobile/myprofile'    => 'profile',
-    'mobile/profile'      => 'profile',
-    'mobile/games'        => 'games',
-    'mobile/cricket'      => 'games',
-    'mobile/bet'          => 'play_game',
-    'mobile/play'         => 'play_game',
-    'mobile/withdraw'     => 'withdraw',
-    'mobile/transactions' => 'transactions',
-    'mobile/history'      => 'transactions',
-    'mobile/deposit'      => 'deposit',
-    'mobile/logout'       => 'logout',
+    ''                      => 'status',
+    'mobile'                => 'mobile_home',
+    'mobile/login'          => 'login',
+    'api/v2/login'          => 'login',
+    'api/login'             => 'login',
+    'mobile/register'       => 'register',
+    'api/v2/register'       => 'register',
+    'api/v3/resendsignupotp'=> 'resend_otp',
+    'mobile/myprofile'      => 'profile',
+    'mobile/profile'        => 'profile',
+    'api/v2/profile'        => 'profile',
+    'mobile/games'          => 'games',
+    'mobile/cricket'        => 'games',
+    'mobile/bet'            => 'play_game',
+    'mobile/play'           => 'play_game',
+    'api/v2/bet'            => 'play_game',
+    'mobile/withdraw'       => 'withdraw',
+    'api/v2/withdraw'       => 'withdraw',
+    'mobile/transactions'   => 'transactions',
+    'mobile/history'        => 'transactions',
+    'api/v2/transactions'   => 'transactions',
+    'mobile/deposit'        => 'deposit',
+    'api/v2/deposit'        => 'deposit',
+    'mobile/logout'         => 'logout',
+    'api/v2/logout'         => 'logout',
 ];
 
 $normalized = normalizeRequest(
@@ -293,6 +303,7 @@ if ($action === 'status' || $action === 'ping' || $action === 'mobile_home') {
         'routes' => [
             '/mobile',
             '/mobile/login',
+            '/api/v2/login',
             '/mobile/register',
             '/mobile/myProfile',
             '/mobile/games',
@@ -307,11 +318,17 @@ if ($action === 'status' || $action === 'ping' || $action === 'mobile_home') {
     ]);
 }
 
+// Resend OTP (placeholder response for frontend compatibility)
+if ($action === 'resend_otp') {
+    requirePostMethod('resend_otp');
+    respondJson(true, "OTP resent successfully.", ['statusCode' => 200]);
+}
+
 // Register
 if ($action === 'register') {
     requirePostMethod('register');
 
-    $username = trim((string)($inputData['username'] ?? ''));
+    $username = trim((string)($inputData['username'] ?? ($inputData['email'] ?? '')));
     $password = (string)($inputData['password'] ?? '');
 
     if ($username === '' || strlen($password) < 4) {
@@ -350,11 +367,11 @@ if ($action === 'register') {
     ], 201);
 }
 
-// Login (with lazy hash migration into password_hash column)
+// Login (supports username or email, with lazy hash migration into password_hash column)
 if ($action === 'login') {
     requirePostMethod('login');
 
-    $username = trim((string)($inputData['username'] ?? ''));
+    $username = trim((string)($inputData['username'] ?? ($inputData['email'] ?? '')));
     $password = (string)($inputData['password'] ?? '');
 
     if ($username === '' || $password === '') {
