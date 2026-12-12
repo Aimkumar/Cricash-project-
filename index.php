@@ -7,16 +7,16 @@ session_start();
 $allowedOriginsEnv = trim((string)(getenv('ALLOWED_ORIGINS') ?: ''));
 $allowedOrigins    = $allowedOriginsEnv !== ''
     ? array_map('trim', explode(',', $allowedOriginsEnv))
-    : [];
+    : [
+        'https://cricash24.com',
+    ];
 
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
 if ($origin !== '') {
-    if (empty($allowedOrigins) || in_array($origin, $allowedOrigins, true)) {
+    if (in_array($origin, $allowedOrigins, true)) {
         header("Access-Control-Allow-Origin: " . $origin);
         header("Access-Control-Allow-Credentials: true");
     }
-} else {
-    header("Access-Control-Allow-Origin: *");
 }
 
 header("Access-Control-Allow-Methods: GET, POST, OPTIONS");
@@ -101,31 +101,31 @@ function normalizeRequest(array $get, array $post, string $rawBody, string $requ
 }
 
 $routeActionMap = [
-    ''                      => 'status',
-    'mobile'                => 'mobile_home',
-    'mobile/login'          => 'login',
-    'api/v2/login'          => 'login',
-    'api/login'             => 'login',
-    'mobile/register'       => 'register',
-    'api/v2/register'       => 'register',
-    'api/v3/resendsignupotp'=> 'resend_otp',
-    'mobile/myprofile'      => 'profile',
-    'mobile/profile'        => 'profile',
-    'api/v2/profile'        => 'profile',
-    'mobile/games'          => 'games',
-    'mobile/cricket'        => 'games',
-    'mobile/bet'            => 'play_game',
-    'mobile/play'           => 'play_game',
-    'api/v2/bet'            => 'play_game',
-    'mobile/withdraw'       => 'withdraw',
-    'api/v2/withdraw'       => 'withdraw',
-    'mobile/transactions'   => 'transactions',
-    'mobile/history'        => 'transactions',
-    'api/v2/transactions'   => 'transactions',
-    'mobile/deposit'        => 'deposit',
-    'api/v2/deposit'        => 'deposit',
-    'mobile/logout'         => 'logout',
-    'api/v2/logout'         => 'logout',
+    ''                       => 'status',
+    'mobile'                 => 'mobile_home',
+    'mobile/login'           => 'login',
+    'api/v2/login'           => 'login',
+    'api/login'              => 'login',
+    'mobile/register'        => 'register',
+    'api/v2/register'        => 'register',
+    'api/v3/resendsignupotp' => 'resend_otp',
+    'mobile/myprofile'       => 'profile',
+    'mobile/profile'         => 'profile',
+    'api/v2/profile'         => 'profile',
+    'mobile/games'           => 'games',
+    'mobile/cricket'         => 'games',
+    'mobile/bet'             => 'play_game',
+    'mobile/play'            => 'play_game',
+    'api/v2/bet'             => 'play_game',
+    'mobile/withdraw'        => 'withdraw',
+    'api/v2/withdraw'        => 'withdraw',
+    'mobile/transactions'    => 'transactions',
+    'mobile/history'         => 'transactions',
+    'api/v2/transactions'    => 'transactions',
+    'mobile/deposit'         => 'deposit',
+    'api/v2/deposit'         => 'deposit',
+    'mobile/logout'          => 'logout',
+    'api/v2/logout'          => 'logout',
 ];
 
 $normalized = normalizeRequest(
