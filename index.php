@@ -1,4 +1,18 @@
 <?php
+// Cross-origin HTTPS cookie settings before session_start()
+$isHttps = (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off')
+    || (strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
+
+if (PHP_VERSION_ID >= 70300) {
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path'     => '/',
+        'domain'   => '',
+        'secure'   => $isHttps,
+        'httponly' => true,
+        'samesite' => $isHttps ? 'None' : 'Lax',
+    ]);
+}
 session_start();
 
 // ============================================================================
@@ -12,11 +26,9 @@ $allowedOrigins    = $allowedOriginsEnv !== ''
     ];
 
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-if ($origin !== '') {
-    if (in_array($origin, $allowedOrigins, true)) {
-        header("Access-Control-Allow-Origin: " . $origin);
-        header("Access-Control-Allow-Credentials: true");
-    }
+if ($origin !== '' && in_array($origin, $allowedOrigins, true)) {
+    header("Access-Control-Allow-Origin: " . $origin);
+    header("Access-Control-Allow-Credentials: true");
 }
 
 header("Access-Control-Allow-Methods: GET, POST, OPTIONS");
@@ -105,9 +117,11 @@ $routeActionMap = [
     'mobile'                 => 'mobile_home',
     'mobile/login'           => 'login',
     'api/v2/login'           => 'login',
+    'v2/login'               => 'login',
     'api/login'              => 'login',
     'mobile/register'        => 'register',
     'api/v2/register'        => 'register',
+    'v2/register'            => 'register',
     'api/v3/resendsignupotp' => 'resend_otp',
     'mobile/myprofile'       => 'profile',
     'mobile/profile'         => 'profile',
@@ -304,6 +318,7 @@ if ($action === 'status' || $action === 'ping' || $action === 'mobile_home') {
             '/mobile',
             '/mobile/login',
             '/api/v2/login',
+            '/v2/login',
             '/mobile/register',
             '/mobile/myProfile',
             '/mobile/games',
@@ -335,8 +350,14 @@ if ($action === 'register') {
         respondJson(false, "Username and password (min 4 chars) are required.", [], 400);
     }
 
-    $chk = $pdo->prepare("SELECT id FROM users WHERE username = ? LIMIT 1");
-    $chk->execute([$username]);
+    $hasEmailCol = hasColumn($pdo, 'users', 'email');
+    if ($hasEmailCol) {
+        $chk = $pdo->prepare("SELECT id FROM users WHERE username = ? OR email = ? LIMIT 1");
+        $chk->execute([$username, $username]);
+    } else {
+        $chk = $pdo->prepare("SELECT id FROM users WHERE username = ? LIMIT 1");
+        $chk->execute([$username]);
+    }
     if ($chk->fetch()) {
         respondJson(false, "Username already exists.", [], 409);
     }
@@ -345,9 +366,17 @@ if ($action === 'register') {
     $hasTokenCol = hasColumn($pdo, 'users', 'api_token');
     $token       = $hasTokenCol ? bin2hex(random_bytes(32)) : null;
 
-    if ($hasTokenCol) {
+    if ($hasEmailCol && $hasTokenCol) {
+        $emailVal = filter_var($username, FILTER_VALIDATE_EMAIL) ? $username : null;
+        $ins = $pdo->prepare("INSERT INTO users (username, email, password, balance, api_token) VALUES (?, ?, ?, 0.00, ?)");
+        $ins->execute([$username, $emailVal, $hash, $token]);
+    } elseif ($hasTokenCol) {
         $ins = $pdo->prepare("INSERT INTO users (username, password, balance, api_token) VALUES (?, ?, 0.00, ?)");
         $ins->execute([$username, $hash, $token]);
+    } elseif ($hasEmailCol) {
+        $emailVal = filter_var($username, FILTER_VALIDATE_EMAIL) ? $username : null;
+        $ins = $pdo->prepare("INSERT INTO users (username, email, password, balance) VALUES (?, ?, ?, 0.00)");
+        $ins->execute([$username, $emailVal, $hash]);
     } else {
         $ins = $pdo->prepare("INSERT INTO users (username, password, balance) VALUES (?, ?, 0.00)");
         $ins->execute([$username, $hash]);
@@ -371,21 +400,26 @@ if ($action === 'register') {
 if ($action === 'login') {
     requirePostMethod('login');
 
-    $username = trim((string)($inputData['username'] ?? ($inputData['email'] ?? '')));
+    $loginId  = trim((string)($inputData['username'] ?? ($inputData['email'] ?? '')));
     $password = (string)($inputData['password'] ?? '');
 
-    if ($username === '' || $password === '') {
+    if ($loginId === '' || $password === '') {
         respondJson(false, "Username and password are required.", [], 400);
     }
 
-    $hasHashCol = hasColumn($pdo, 'users', 'password_hash');
+    $hasHashCol  = hasColumn($pdo, 'users', 'password_hash');
+    $hasEmailCol = hasColumn($pdo, 'users', 'email');
+    $selectCols  = $hasHashCol
+        ? "id, username, password, password_hash, balance"
+        : "id, username, password, balance";
 
-    if ($hasHashCol) {
-        $stmt = $pdo->prepare("SELECT id, username, password, password_hash, balance FROM users WHERE username = ? LIMIT 1");
+    if ($hasEmailCol) {
+        $stmt = $pdo->prepare("SELECT $selectCols FROM users WHERE username = ? OR email = ? LIMIT 1");
+        $stmt->execute([$loginId, $loginId]);
     } else {
-        $stmt = $pdo->prepare("SELECT id, username, password, balance FROM users WHERE username = ? LIMIT 1");
+        $stmt = $pdo->prepare("SELECT $selectCols FROM users WHERE username = ? LIMIT 1");
+        $stmt->execute([$loginId]);
     }
-    $stmt->execute([$username]);
     $userData = $stmt->fetch();
 
     if (!$userData) {
